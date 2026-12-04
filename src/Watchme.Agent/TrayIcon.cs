@@ -154,6 +154,7 @@ internal sealed class TrayIcon : IDisposable
                 ToolTipText = "Changes apply the next time the agent starts.",
             },
             new ToolStripMenuItem("Open data folder", null, (_, _) => OpenFile(Paths.DataDir)),
+            new ToolStripMenuItem("Open posts folder", null, (_, _) => OpenPostsFolder()),
             new ToolStripSeparator(),
             new ToolStripMenuItem("Quit Watchme", null, (_, _) => Quit()),
         ]);
@@ -366,6 +367,14 @@ internal sealed class TrayIcon : IDisposable
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
         catch (Exception ex) { _ui?.Post(_ => Notify($"Could not open a browser: {ex.Message}"), null); }
     }
+
+    private void OpenPostsFolder() => Act("open posts folder", () =>
+    {
+        var config = File.Exists(Paths.Config) ? WatchmeConfig.Load(Paths.Config) : new WatchmeConfig();
+        var dir = Paths.ResolvePostsDir(config.PostsDir);
+        Directory.CreateDirectory(dir);
+        Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+    });
 
     /// <summary>Opens a file or folder with its app; files with no app for them open in Notepad.</summary>
     private void OpenFile(string path, bool notepad = false) => Act("open " + Path.GetFileName(path), () =>

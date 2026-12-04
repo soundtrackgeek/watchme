@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
@@ -21,6 +22,7 @@ internal static class DashboardServer
     public const int DefaultPort = AgentIpc.DashboardPort;
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly ConcurrentDictionary<DateOnly, byte> InFlightPosts = new();
 
     public static int Run(string[] args)
     {
@@ -144,6 +146,76 @@ internal static class DashboardServer
             }, Json);
         });
 
+        app.MapGet("/api/posts", () =>
+        {
+            var config = LoadConfig();
+            var postsDir = Paths.ResolvePostsDir(config.PostsDir);
+            var posts = DailyPostStore.List(postsDir);
+            return Results.Json(new
+            {
+                postsDir,
+                model = DailyPostGenerator.ModelDisplay(config),
+                posts = posts.Select(p => new
+                {
+                    date = p.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    p.Title,
+                    p.Model,
+                    generated = p.Generated?.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture),
+                    fileName = Path.GetFileName(p.FilePath),
+                }),
+            }, Json);
+        });
+
+        app.MapGet("/api/post", (HttpContext ctx) =>
+        {
+            var day = Date(ctx, "date") ?? DateOnly.FromDateTime(DateTime.Now);
+            var config = LoadConfig();
+            var postsDir = Paths.ResolvePostsDir(config.PostsDir);
+            if (DailyPostStore.TryRead(postsDir, day) is { } post)
+                return Results.Json(PostPayload(post), Json);
+
+            using var db = Database.Open(Paths.Database);
+            var hasActivity = DailyBrief.Build(db, day).HasActivity;
+            return Results.Json(new
+            {
+                exists = false,
+                date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                hasActivity,
+                configuredModel = DailyPostGenerator.ModelDisplay(config),
+            }, Json);
+        });
+
+        app.MapPost("/api/post", async (HttpContext ctx) =>
+        {
+            if (!FromThisPage(ctx))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            var day = Date(ctx, "date") ?? DateOnly.FromDateTime(DateTime.Now);
+            var regenerate = ctx.Request.Query["regenerate"] == "1";
+            if (!InFlightPosts.TryAdd(day, 0))
+                return Results.Conflict("Already writing a post for this day.");
+
+            try
+            {
+                var config = LoadConfig();
+                using var db = Database.Open(Paths.Database);
+                var result = await DailyPostGenerator.GenerateAsync(db, config, day, regenerate, ct: ctx.RequestAborted);
+                return result.Status switch
+                {
+                    DailyPostGenerator.Status.Generated or DailyPostGenerator.Status.Existing when result.Post is { } post =>
+                        Results.Json(PostPayload(post), Json),
+                    DailyPostGenerator.Status.NoActivity =>
+                        Results.BadRequest($"Nothing recorded for {day:yyyy-MM-dd}."),
+                    _ =>
+                        Results.Json(new { error = result.Error ?? "Could not generate the post." }, Json,
+                            statusCode: StatusCodes.Status500InternalServerError),
+                };
+            }
+            finally
+            {
+                InFlightPosts.TryRemove(day, out _);
+            }
+        });
+
         // Pause and resume change what is recorded, so unlike the GETs they must not be reachable
         // from other sites: a form on any page can POST to 127.0.0.1, but it can't add a custom
         // header without a CORS preflight, which this server never answers.
@@ -235,4 +307,21 @@ internal static class DashboardServer
         DateOnly.TryParseExact(ctx.Request.Query[key], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
             ? d
             : null;
+
+    private static WatchmeConfig LoadConfig() =>
+        File.Exists(Paths.Config) ? WatchmeConfig.Load(Paths.Config) : new WatchmeConfig();
+
+    private static object PostPayload(DailyPost post) => new
+    {
+        exists = true,
+        date = post.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        post.Title,
+        post.Body,
+        post.Markdown,
+        post.Model,
+        generated = post.Generated?.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture),
+        path = post.FilePath,
+        fileName = Path.GetFileName(post.FilePath),
+        hasActivity = true,
+    };
 }

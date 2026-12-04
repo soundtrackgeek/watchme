@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.28.0] - 2026-12-04
+
+### Added
+
+- Daily blog posts (`watchme post [DAY|list]`, `--regenerate`, `--model`, `--effort`, `--stdout`,
+  `--open`): turns all of a day's recorded activity (including top window titles, T3 Code prompts,
+  full git commit messages and Capsule journal notes) into a first-person Markdown post saved as
+  `%LOCALAPPDATA%\Watchme\posts\YYYY-MM-DD.md` with YAML frontmatter, title and date.
+- Uses your local `agy` CLI with `gemini-4-neon-medium` (Gemini 4 Neon (Medium)) by default, and
+  also supports `claude` and `codex` via `postCli`.
+- Automatic yesterday post generation in `Watchme.Agent` (`DailyPostScheduler`, with hourly
+  failure backoff and error reporting in `watchme status`), plus **Open posts folder** in the tray
+  icon menu.
+- Dashboard: a **Daily post** card under the day timeline that renders the selected day's Markdown
+  post, lets you browse saved posts, copy Markdown, and click **Write post** / **Regenerate**.
+- Config: `postEnabled`, `postsDir`, `postCli`, `postModel`, `postEffort`, `postTimeoutSeconds`
+  and `postPrompt`.
+
 ## [0.27.1] - 2026-11-28
 
 ### Fixed

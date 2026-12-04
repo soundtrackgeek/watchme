@@ -10,6 +10,7 @@ try
     return command switch
     {
         "report" or "today" => Report(args.Skip(1).FirstOrDefault()),
+        "post" or "posts" or "blog" => PostCommand.Run(command == "posts" && args.Length == 1 ? ["list"] : args.Skip(1).ToArray()),
         "search" or "find" => SearchCommand.Run(args.Skip(1).ToArray()),
         "ask" or "q" => AskCommand.Run(args.Skip(1).ToArray()),
         "status" => AgentControl.Status(),
@@ -66,6 +67,8 @@ static int Help(string? unknown = null)
         Usage:
           watchme report [DAY|RANGE]                    Summary of a day (default: today) or of a range:
                                                         7d, week, last-week, month, last-month, FROM..TO
+          watchme post [DAY|list] [options]             Write or read a daily blog post as Markdown
+                                                        (--regenerate, --model M, --effort E, --stdout, --open)
           watchme search WORDS... [options]             Find events in the whole history (titles, URLs,
                                                         commands, folders, artists, prompts)
                                                         --source S  --days N  --from D  --to D  --limit N

@@ -18,6 +18,14 @@ public static class Paths
     /// <summary>Scripts that shells load from their profiles (see <c>watchme powershell install</c>).</summary>
     public static string Hooks => Path.Combine(DataDir, "hooks");
 
+    /// <summary>Daily Markdown blog posts, one file per day (<c>YYYY-MM-DD.md</c>).</summary>
+    public static string Posts => Path.Combine(DataDir, "posts");
+
+    public static string ResolvePostsDir(string? configured) =>
+        string.IsNullOrWhiteSpace(configured)
+            ? Posts
+            : Path.GetFullPath(Environment.ExpandEnvironmentVariables(configured));
+
     public static void EnsureDataDir() => Directory.CreateDirectory(DataDir);
 }
 

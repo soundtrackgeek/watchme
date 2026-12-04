@@ -114,6 +114,27 @@ public sealed class WatchmeConfig
     /// <summary>On first run, scrapers import this many days of history from apps.</summary>
     public int ScrapeBackfillDays { get; set; } = 7;
 
+    /// <summary>Write yesterday's daily blog post automatically in the background agent.</summary>
+    public bool PostEnabled { get; set; } = true;
+
+    /// <summary>Folder where daily Markdown posts (<c>YYYY-MM-DD.md</c>) are saved; null means %LOCALAPPDATA%\Watchme\posts.</summary>
+    public string? PostsDir { get; set; }
+
+    /// <summary>CLI executable used to write daily posts (<c>agy</c>, <c>claude</c>, or <c>codex</c>).</summary>
+    public string PostCli { get; set; } = "agy";
+
+    /// <summary>Model passed to <see cref="PostCli"/>; defaults to Gemini 4 Neon (Medium).</summary>
+    public string? PostModel { get; set; } = "gemini-4-neon-medium";
+
+    /// <summary>Optional reasoning effort passed when the CLI and model take a separate <c>--effort</c> flag.</summary>
+    public string? PostEffort { get; set; }
+
+    /// <summary>How long to wait for the CLI to finish writing a daily post.</summary>
+    public int PostTimeoutSeconds { get; set; } = 300;
+
+    /// <summary>Optional custom instructions for the daily blog post; null uses the built-in prompt.</summary>
+    public string? PostPrompt { get; set; }
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,

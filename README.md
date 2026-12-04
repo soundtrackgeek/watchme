@@ -307,6 +307,7 @@ watchme start
 
 ```text
 watchme report [DAY|RANGE]                    Summary of a day (default: today) or several days
+watchme post [DAY|list] [options]             Write or read a daily blog post as Markdown
 watchme search WORDS... [options]             Find events in the whole history
 watchme ask "QUESTION"                        Ask in plain English: "Did I listen to a-ha this week?"
 watchme status                                Is the agent running, and is every source working?
@@ -517,6 +518,30 @@ history there is; the index makes the database file about 70% bigger. Words of o
 letters aren't in the index: they are matched by reading the events, ignoring case for English
 letters only.
 
+## Daily blog posts
+
+Watchme can turn each day's recorded activity (every source kept: focus, apps, Edge, T3 Code,
+git, PowerShell, music, Total Commander, Flipside, Forever and Capsule) into a first-person
+Markdown blog post using your local `agy` CLI (`gemini-4-neon-medium` — **Gemini 4 Neon
+(Medium)** — by default; `claude` and `codex` are also supported via `postCli`):
+
+```powershell
+watchme post                        # write (or show) today's post
+watchme post yesterday              # write (or show) yesterday's post
+watchme post 2026-12-03 --regenerate
+watchme post list                   # list all saved posts
+watchme post --stdout               # print Markdown only
+watchme post --open                 # open the saved .md file in your default app
+```
+
+Each post is saved in `%LOCALAPPDATA%\Watchme\posts\YYYY-MM-DD.md` (override with `postsDir` in
+`config.json`) with YAML frontmatter (`title`, `date`, `model`, `generated`), an `# Title`
+heading, the date, and the post text.
+
+While `Watchme.Agent` runs (`postEnabled: true`), it checks in the background and writes
+yesterday's post automatically once it isn't on disk yet. The tray icon menu has **Open posts
+folder**, and `watchme status` shows how many posts are saved and any recent generation error.
+
 ## Asking questions
 
 ```powershell
@@ -614,6 +639,9 @@ For any range of days (today, yesterday, the last 7, 30 or 90 days, or dates you
 
 - **Totals:** focus time, songs, pages, agent prompts, commits, commands, ratings, albums added,
   downloads (Flipside and Forever), journal entries and words (Capsule).
+- **Daily post:** reads that day's saved Markdown post below the timeline, lets you switch
+  between saved posts, copy the Markdown, or click **Write post** / **Regenerate** right from
+  the browser.
 - **Focus time per day**, stacked by app (the top 7, the rest as *Other*), with a table view.
 - **When:** an hour-of-day grid of focus minutes or app events.
 - **Day timeline:** one day's blocks of work by app, idle stretches, and the report's *Activity
@@ -701,6 +729,13 @@ WHERE id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH '"tiesto"');
 | `capsuleDb`           | `null`  | `null` means the journal Capsule uses (its path settings, else `%USERPROFILE%\.capsule\capsule.db`) |
 | `scrapeBackfillDays`  | 7       | History imported from apps on first run |
 | `trayIcon`            | `true`  | Show the [tray icon](#tray-icon) while the agent runs |
+| `postEnabled`         | `true`  | Automatically write yesterday's [daily blog post](#daily-blog-posts) in the background agent |
+| `postsDir`            | `null`  | Folder for `YYYY-MM-DD.md` posts; `null` means `%LOCALAPPDATA%\Watchme\posts` |
+| `postCli`             | `agy`   | Local CLI used to write daily posts (`agy`, `claude`, or `codex`) |
+| `postModel`           | `gemini-4-neon-medium` | Model passed to `postCli` (Gemini 4 Neon (Medium)) |
+| `postEffort`          | `null`  | Optional reasoning effort passed when `postCli` and `postModel` take a separate `--effort` flag |
+| `postTimeoutSeconds`  | 300     | Timeout in seconds when waiting for `postCli` |
+| `postPrompt`          | `null`  | Custom instructions for daily posts; `null` uses the built-in blog post prompt |
 
 Settings missing from an older `config.json` use their defaults.
 

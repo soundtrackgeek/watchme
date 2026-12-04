@@ -119,12 +119,14 @@ namespace Watchme.Agent
             }
             var scraperHost = new ScraperHost(scrapers, Paths.Database, PauseState.FilePath, writer.Post);
 
-            var collectors = new[]
+            var collectors = new List<Task>
             {
                 Task.Run(() => focus.RunAsync(_cts.Token)),
                 Task.Run(() => processes.RunAsync(_cts.Token)),
                 scraperHost.RunAsync(_cts.Token),
             };
+            if (config.PostEnabled)
+                collectors.Add(new DailyPostScheduler(Paths.Database, config).RunAsync(_cts.Token));
 
             using var tray = config.TrayIcon ? TrayIcon.Start(() => RequestStop("tray")) : null;
 
@@ -134,7 +136,7 @@ namespace Watchme.Agent
             // First, so the icon goes away (and the dashboard it started stops) without waiting on the collectors.
             tray?.Dispose();
 
-            Task.WaitAll(collectors, TimeSpan.FromSeconds(3));
+            Task.WaitAll(collectors.ToArray(), TimeSpan.FromSeconds(3));
             writer.Post(new WatchEvent(Clock.NowMs(), EventSources.Agent, "stop")
             {
                 Pid = Environment.ProcessId,
