@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -244,33 +245,89 @@ public static class DailyPostGenerator
         if (Path.IsPathRooted(cli) || cli.Contains('\\') || cli.Contains('/'))
             return cli;
 
-        if (CliKind(cli) == "agy")
+        var kind = CliKind(cli);
+        if (kind == "agy")
         {
             // Check %LOCALAPPDATA%\agy\bin\agy.exe if agy isn't on the service/agent PATH.
             var fallback = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin", "agy.exe");
-            if (!ExistsOnPath("agy") && File.Exists(fallback))
+            if (FindOnPath("agy", [".exe"]) is null && File.Exists(fallback))
                 return fallback;
+        }
+        else if (kind == "codex" && OperatingSystem.IsWindows())
+        {
+            if (FindOnPath("codex", [".exe"]) is { } exeOnPath)
+                return exeOnPath;
+
+            // Prefer the native codex.exe bundled in @openai/codex so background agent runs do not depend on node/fnm PATH.
+            if (FindBundledWindowsCodexExe() is { } nativeExe)
+                return nativeExe;
+
+            if (FindOnPath("codex", [".cmd", ".bat"]) is { } cmdOnPath)
+                return cmdOnPath;
+
+            var npmCmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm", "codex.cmd");
+            if (File.Exists(npmCmd))
+                return npmCmd;
+        }
+        else if (OperatingSystem.IsWindows())
+        {
+            if (FindOnPath(cli, [".exe", ".cmd", ".bat"]) is { } resolved)
+                return resolved;
         }
         return cli;
     }
 
-    private static bool ExistsOnPath(string command)
+    private static string? FindBundledWindowsCodexExe()
+    {
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        if (string.IsNullOrWhiteSpace(appData))
+            return null;
+
+        var codexRoot = Path.Combine(appData, "npm", "node_modules", "@openai", "codex");
+        var targets = RuntimeInformation.OSArchitecture == Architecture.Arm64
+            ? new[]
+            {
+                ("@openai\\codex-win32-arm64", "aarch64-pc-windows-msvc"),
+                ("@openai\\codex-win32-x64", "x86_64-pc-windows-msvc"),
+            }
+            : new[]
+            {
+                ("@openai\\codex-win32-x64", "x86_64-pc-windows-msvc"),
+                ("@openai\\codex-win32-arm64", "aarch64-pc-windows-msvc"),
+            };
+
+        foreach (var (pkg, triple) in targets)
+        {
+            var nested = Path.Combine(codexRoot, "node_modules", pkg, "vendor", triple, "bin", "codex.exe");
+            if (File.Exists(nested))
+                return nested;
+
+            var direct = Path.Combine(codexRoot, "vendor", triple, "bin", "codex.exe");
+            if (File.Exists(direct))
+                return direct;
+        }
+        return null;
+    }
+
+    private static string? FindOnPath(string command, string[] exts)
     {
         var path = Environment.GetEnvironmentVariable("PATH") ?? "";
-        var exts = OperatingSystem.IsWindows() ? new[] { ".exe", ".cmd", ".bat", "" } : new[] { "" };
+        var hasExt = Path.HasExtension(command);
+        var candidates = hasExt ? [""] : exts;
         foreach (var dir in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
-            foreach (var ext in exts)
+            foreach (var ext in candidates)
             {
                 try
                 {
-                    if (File.Exists(Path.Combine(dir.Trim('"'), command + ext)))
-                        return true;
+                    var full = Path.Combine(dir.Trim('"'), command + ext);
+                    if (File.Exists(full))
+                        return full;
                 }
                 catch (ArgumentException) { }
             }
         }
-        return false;
+        return null;
     }
 
     internal static bool TryExtractOutput(string cliKind, string stdout, out string text, out string? error)
@@ -336,7 +393,10 @@ public static class DailyPostGenerator
     public static async Task<CliResult> RunProcessAsync(CliRequest request, CancellationToken ct)
     {
         var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        var info = new ProcessStartInfo(request.Executable)
+        var isBatch = OperatingSystem.IsWindows()
+            && (request.Executable.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+                || request.Executable.EndsWith(".bat", StringComparison.OrdinalIgnoreCase));
+        var info = new ProcessStartInfo(isBatch ? "cmd.exe" : request.Executable)
         {
             WorkingDirectory = request.WorkingDirectory,
             UseShellExecute = false,
@@ -348,6 +408,12 @@ public static class DailyPostGenerator
             StandardOutputEncoding = utf8NoBom,
             StandardErrorEncoding = utf8NoBom,
         };
+        if (isBatch)
+        {
+            info.ArgumentList.Add("/d");
+            info.ArgumentList.Add("/c");
+            info.ArgumentList.Add(request.Executable);
+        }
         foreach (var arg in request.Args)
             info.ArgumentList.Add(arg);
 

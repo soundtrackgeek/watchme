@@ -23,6 +23,7 @@ internal static class DashboardServer
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly ConcurrentDictionary<DateOnly, byte> InFlightPosts = new();
+    private static readonly ConcurrentDictionary<DateOnly, byte> InFlightCovers = new();
 
     public static int Run(string[] args)
     {
@@ -85,7 +86,7 @@ internal static class DashboardServer
         {
             ctx.Response.ContentType = "text/html; charset=utf-8";
             ctx.Response.Headers["Content-Security-Policy"] =
-                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:";
+                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:";
             await using var page = typeof(DashboardServer).Assembly.GetManifestResourceStream("Watchme.Cli.dashboard.html")
                 ?? throw new InvalidOperationException("dashboard.html is missing from the build.");
             await page.CopyToAsync(ctx.Response.Body);
@@ -162,6 +163,7 @@ internal static class DashboardServer
                     p.Model,
                     generated = p.Generated?.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture),
                     fileName = Path.GetFileName(p.FilePath),
+                    hasCover = DailyPostStore.TryFindCoverPath(postsDir, p.Date) is not null,
                 }),
             }, Json);
         });
@@ -172,7 +174,7 @@ internal static class DashboardServer
             var config = LoadConfig();
             var postsDir = Paths.ResolvePostsDir(config.PostsDir);
             if (DailyPostStore.TryRead(postsDir, day) is { } post)
-                return Results.Json(PostPayload(post), Json);
+                return Results.Json(PostPayload(post, postsDir, config), Json);
 
             using var db = Database.Open(Paths.Database);
             var hasActivity = DailyBrief.Build(db, day).HasActivity;
@@ -182,7 +184,28 @@ internal static class DashboardServer
                 date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 hasActivity,
                 configuredModel = DailyPostGenerator.ModelDisplay(config),
+                coverEnabled = config.PostCoverEnabled,
+                coverCli = config.PostCoverCli,
             }, Json);
+        });
+
+        app.MapGet("/api/post/cover", (HttpContext ctx) =>
+        {
+            var day = Date(ctx, "date");
+            if (day is null)
+                return Results.BadRequest("Pass date=YYYY-MM-DD.");
+            var config = LoadConfig();
+            var postsDir = Paths.ResolvePostsDir(config.PostsDir);
+            var coverPath = DailyPostStore.TryFindCoverPath(postsDir, day.Value);
+            if (coverPath is null || !File.Exists(coverPath))
+                return Results.NotFound();
+            var contentType = Path.GetExtension(coverPath).ToLowerInvariant() switch
+            {
+                ".jpg" or ".jpeg" => "image/jpeg",
+                ".webp" => "image/webp",
+                _ => "image/png",
+            };
+            return Results.File(coverPath, contentType);
         });
 
         app.MapPost("/api/post", async (HttpContext ctx) =>
@@ -197,12 +220,13 @@ internal static class DashboardServer
             try
             {
                 var config = LoadConfig();
+                var postsDir = Paths.ResolvePostsDir(config.PostsDir);
                 using var db = Database.Open(Paths.Database);
                 var result = await DailyPostGenerator.GenerateAsync(db, config, day, regenerate, ct: ctx.RequestAborted);
                 return result.Status switch
                 {
                     DailyPostGenerator.Status.Generated or DailyPostGenerator.Status.Existing when result.Post is { } post =>
-                        Results.Json(PostPayload(post), Json),
+                        Results.Json(PostPayload(post, postsDir, config), Json),
                     DailyPostGenerator.Status.NoActivity =>
                         Results.BadRequest($"Nothing recorded for {day:yyyy-MM-dd}."),
                     _ =>
@@ -213,6 +237,41 @@ internal static class DashboardServer
             finally
             {
                 InFlightPosts.TryRemove(day, out _);
+            }
+        });
+
+        app.MapPost("/api/post/cover", async (HttpContext ctx) =>
+        {
+            if (!FromThisPage(ctx))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            var day = Date(ctx, "date") ?? DateOnly.FromDateTime(DateTime.Now);
+            var regenerate = ctx.Request.Query["regenerate"] == "1";
+            if (!InFlightCovers.TryAdd(day, 0))
+                return Results.Conflict("Already creating a cover for this day.");
+
+            try
+            {
+                var config = LoadConfig();
+                var postsDir = Paths.ResolvePostsDir(config.PostsDir);
+                var post = DailyPostStore.TryRead(postsDir, day);
+                if (post is null)
+                    return Results.BadRequest($"No blog post written for {day:yyyy-MM-dd} yet.");
+
+                var result = await DailyPostCoverGenerator.GenerateAsync(config, post, regenerate, ct: ctx.RequestAborted);
+                return result.Status switch
+                {
+                    DailyPostCoverGenerator.Status.Generated or DailyPostCoverGenerator.Status.Existing =>
+                        Results.Json(PostPayload(post, postsDir, config), Json),
+                    DailyPostCoverGenerator.Status.MissingPost =>
+                        Results.BadRequest(result.Error ?? $"No blog post written for {day:yyyy-MM-dd} yet."),
+                    _ =>
+                        Results.Json(new { error = result.Error ?? "Could not generate the magazine cover." }, Json,
+                            statusCode: StatusCodes.Status500InternalServerError),
+                };
+            }
+            finally
+            {
+                InFlightCovers.TryRemove(day, out _);
             }
         });
 
@@ -311,17 +370,30 @@ internal static class DashboardServer
     private static WatchmeConfig LoadConfig() =>
         File.Exists(Paths.Config) ? WatchmeConfig.Load(Paths.Config) : new WatchmeConfig();
 
-    private static object PostPayload(DailyPost post) => new
+    private static object PostPayload(DailyPost post, string postsDir, WatchmeConfig config)
     {
-        exists = true,
-        date = post.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-        post.Title,
-        post.Body,
-        post.Markdown,
-        post.Model,
-        generated = post.Generated?.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture),
-        path = post.FilePath,
-        fileName = Path.GetFileName(post.FilePath),
-        hasActivity = true,
-    };
+        var dateStr = post.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var coverPath = DailyPostStore.TryFindCoverPath(postsDir, post.Date);
+        var coverUrl = coverPath is not null
+            ? $"/api/post/cover?date={dateStr}&v={File.GetLastWriteTimeUtc(coverPath).Ticks}"
+            : null;
+        return new
+        {
+            exists = true,
+            date = dateStr,
+            post.Title,
+            post.Body,
+            post.Markdown,
+            post.Model,
+            generated = post.Generated?.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture),
+            path = post.FilePath,
+            fileName = Path.GetFileName(post.FilePath),
+            hasActivity = true,
+            hasCover = coverPath is not null,
+            coverUrl,
+            coverPath,
+            coverEnabled = config.PostCoverEnabled,
+            coverCli = config.PostCoverCli,
+        };
+    }
 }

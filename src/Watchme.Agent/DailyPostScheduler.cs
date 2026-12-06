@@ -4,8 +4,8 @@ using Watchme.Core;
 namespace Watchme.Agent;
 
 /// <summary>
-/// Periodically checks whether yesterday has a Markdown blog post and writes one in the
-/// background if missing, backing off for an hour after failures.
+/// Periodically checks whether yesterday has a Markdown blog post (and magazine cover image) and
+/// generates them in the background if missing, backing off for an hour after failures.
 /// </summary>
 internal sealed class DailyPostScheduler(string watchmeDbPath, WatchmeConfig config)
 {
@@ -14,6 +14,7 @@ internal sealed class DailyPostScheduler(string watchmeDbPath, WatchmeConfig con
     public static readonly TimeSpan FailureBackoff = TimeSpan.FromHours(1);
 
     private readonly Dictionary<DateOnly, DateTimeOffset> _lastFailure = [];
+    private readonly Dictionary<DateOnly, DateTimeOffset> _lastCoverFailure = [];
 
     public async Task RunAsync(CancellationToken ct)
     {
@@ -23,10 +24,10 @@ internal sealed class DailyPostScheduler(string watchmeDbPath, WatchmeConfig con
             using var timer = new PeriodicTimer(CheckInterval);
             do
             {
-                await TryGenerateYesterdayAsync(
-                    DateTimeOffset.Now,
-                    runner: null,
-                    ct);
+                if (config.PostEnabled)
+                    await TryGenerateYesterdayAsync(DateTimeOffset.Now, runner: null, ct);
+                if (config.PostCoverEnabled)
+                    await TryGenerateYesterdayCoverAsync(DateTimeOffset.Now, runner: null, ct);
             } while (await timer.WaitForNextTickAsync(ct));
         }
         catch (OperationCanceledException)
@@ -98,13 +99,83 @@ internal sealed class DailyPostScheduler(string watchmeDbPath, WatchmeConfig con
         }
     }
 
-    private static void SaveError(Database? db, string message)
+    internal async Task<DailyPostCoverGenerator.GenerateResult?> TryGenerateYesterdayCoverAsync(
+        DateTimeOffset now,
+        DailyPostGenerator.CliRunner? runner,
+        CancellationToken ct)
+    {
+        if (!config.PostCoverEnabled)
+            return null;
+
+        var yesterday = DateOnly.FromDateTime(now.LocalDateTime).AddDays(-1);
+        var postsDir = Paths.ResolvePostsDir(config.PostsDir);
+
+        var post = DailyPostStore.TryRead(postsDir, yesterday);
+        if (post is null)
+            return null;
+
+        if (DailyPostStore.TryFindCoverPath(postsDir, yesterday) is not null)
+            return null;
+
+        if (_lastCoverFailure.TryGetValue(yesterday, out var failedAt) && now - failedAt < FailureBackoff)
+            return null;
+
+        Database? db = null;
+        try
+        {
+            if (File.Exists(watchmeDbPath) || watchmeDbPath == ":memory:")
+                db = Database.Open(watchmeDbPath);
+
+            var result = await DailyPostCoverGenerator.GenerateAsync(
+                config, post, regenerate: false, runner: runner, ct: ct);
+
+            switch (result.Status)
+            {
+                case DailyPostCoverGenerator.Status.Generated when result.CoverPath is { } coverPath:
+                    _lastCoverFailure.Remove(yesterday);
+                    SaveMeta(db, "post:cover_last_error", "");
+                    Log.Info($"Daily post cover created for {yesterday:yyyy-MM-dd}: {coverPath}");
+                    break;
+                case DailyPostCoverGenerator.Status.Existing:
+                    _lastCoverFailure.Remove(yesterday);
+                    SaveMeta(db, "post:cover_last_error", "");
+                    break;
+                case DailyPostCoverGenerator.Status.Failed:
+                    _lastCoverFailure[yesterday] = now;
+                    var msg = result.Error ?? "unknown error";
+                    SaveMeta(db, "post:cover_last_error", $"{yesterday:yyyy-MM-dd} ({now.LocalDateTime:HH:mm}): {msg}");
+                    Log.Error($"Daily post cover for {yesterday:yyyy-MM-dd} failed: {msg}");
+                    break;
+            }
+            return result;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _lastCoverFailure[yesterday] = now;
+            SaveMeta(db, "post:cover_last_error", $"{yesterday:yyyy-MM-dd} ({now.LocalDateTime:HH:mm}): {ex.Message}");
+            Log.Error($"Daily post cover scheduler failed for {yesterday:yyyy-MM-dd}", ex);
+            return new DailyPostCoverGenerator.GenerateResult(DailyPostCoverGenerator.Status.Failed, null, ex.Message);
+        }
+        finally
+        {
+            db?.Dispose();
+        }
+    }
+
+    private static void SaveError(Database? db, string message) =>
+        SaveMeta(db, "post:last_error", message);
+
+    private static void SaveMeta(Database? db, string key, string message)
     {
         if (db is null)
             return;
         try
         {
-            db.SetMeta("post:last_error", message);
+            db.SetMeta(key, message);
         }
         catch
         {

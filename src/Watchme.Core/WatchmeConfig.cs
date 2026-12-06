@@ -135,6 +135,27 @@ public sealed class WatchmeConfig
     /// <summary>Optional custom instructions for the daily blog post; null uses the built-in prompt.</summary>
     public string? PostPrompt { get; set; }
 
+    /// <summary>Automatically generate a magazine cover image for each daily blog post.</summary>
+    public bool PostCoverEnabled { get; set; } = true;
+
+    /// <summary>CLI executable used to generate magazine covers (defaults to <c>codex</c> with built-in image generation).</summary>
+    public string PostCoverCli { get; set; } = "codex";
+
+    /// <summary>Optional model override passed to <see cref="PostCoverCli"/>; null uses the CLI's own default model.</summary>
+    public string? PostCoverModel { get; set; }
+
+    /// <summary>Optional reasoning effort override passed to <see cref="PostCoverCli"/>.</summary>
+    public string? PostCoverEffort { get; set; }
+
+    /// <summary>How long to wait for <see cref="PostCoverCli"/> to finish generating a magazine cover image.</summary>
+    public int PostCoverTimeoutSeconds { get; set; } = 300;
+
+    /// <summary>
+    /// Optional custom prompt template for magazine cover generation; <c>{date}</c> is replaced with the
+    /// issue month and year (for example <c>December 2026</c>). Null uses the built-in 1980s magazine cover prompt.
+    /// </summary>
+    public string? PostCoverPrompt { get; set; }
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,

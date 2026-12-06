@@ -125,7 +125,7 @@ namespace Watchme.Agent
                 Task.Run(() => processes.RunAsync(_cts.Token)),
                 scraperHost.RunAsync(_cts.Token),
             };
-            if (config.PostEnabled)
+            if (config.PostEnabled || config.PostCoverEnabled)
                 collectors.Add(new DailyPostScheduler(Paths.Database, config).RunAsync(_cts.Token));
 
             using var tray = config.TrayIcon ? TrayIcon.Start(() => RequestStop("tray")) : null;

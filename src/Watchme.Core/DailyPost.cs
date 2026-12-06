@@ -127,6 +127,9 @@ public sealed record DailyPost(
     internal static string FormatDisplayDate(DateOnly date) =>
         date.ToDateTime(TimeOnly.MinValue).ToString("dddd, d MMMM yyyy", CultureInfo.InvariantCulture);
 
+    public static string FormatMagazineDate(DateOnly date) =>
+        date.ToDateTime(TimeOnly.MinValue).ToString("MMMM yyyy", CultureInfo.InvariantCulture);
+
     internal static string DefaultTitle(DateOnly date) =>
         $"Daily log — {date.ToDateTime(TimeOnly.MinValue).ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}";
 
@@ -270,11 +273,69 @@ public sealed record DailyPost(
     internal static Encoding FileEncoding => Utf8NoBom;
 }
 
-/// <summary>Reads, lists, and atomically writes <c>YYYY-MM-DD.md</c> daily post files.</summary>
+/// <summary>Reads, lists, and atomically writes <c>YYYY-MM-DD.md</c> daily post files and their cover images.</summary>
 public static class DailyPostStore
 {
+    public static readonly string[] CoverExtensions = [".png", ".jpg", ".jpeg", ".webp"];
+
     public static string PathFor(string postsDir, DateOnly day) =>
         Path.Combine(postsDir, $"{day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}.md");
+
+    public static string CoverPathFor(string postsDir, DateOnly day, string extension = ".png")
+    {
+        var ext = string.IsNullOrWhiteSpace(extension) ? ".png" : extension.ToLowerInvariant();
+        if (!ext.StartsWith('.'))
+            ext = "." + ext;
+        return Path.Combine(postsDir, $"{day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}{ext}");
+    }
+
+    public static string? TryFindCoverPath(string postsDir, DateOnly day)
+    {
+        foreach (var ext in CoverExtensions)
+        {
+            var path = CoverPathFor(postsDir, day, ext);
+            if (File.Exists(path))
+                return path;
+        }
+        return null;
+    }
+
+    public static string SaveCover(string postsDir, DateOnly day, string sourceFilePath)
+    {
+        Directory.CreateDirectory(postsDir);
+        var srcExt = Path.GetExtension(sourceFilePath).ToLowerInvariant();
+        var ext = CoverExtensions.Contains(srcExt, StringComparer.OrdinalIgnoreCase) ? srcExt : ".png";
+        var target = CoverPathFor(postsDir, day, ext);
+        var tmp = Path.Combine(postsDir, $".{day:yyyy-MM-dd}.cover.{Guid.NewGuid():N}{ext}.tmp");
+        try
+        {
+            File.Copy(sourceFilePath, tmp, overwrite: true);
+            File.Move(tmp, target, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(tmp); } catch (IOException) { }
+            throw;
+        }
+
+        // Remove any older cover for the same day with a different image extension.
+        foreach (var otherExt in CoverExtensions)
+        {
+            if (otherExt.Equals(ext, StringComparison.OrdinalIgnoreCase))
+                continue;
+            var stale = CoverPathFor(postsDir, day, otherExt);
+            try
+            {
+                if (File.Exists(stale))
+                    File.Delete(stale);
+            }
+            catch (IOException)
+            {
+            }
+        }
+
+        return target;
+    }
 
     public static DailyPost? TryRead(string postsDir, DateOnly day)
     {

@@ -114,9 +114,10 @@ internal static class AgentControl
         var config = File.Exists(Paths.Config) ? WatchmeConfig.Load(Paths.Config) : new WatchmeConfig();
         var postsDir = Paths.ResolvePostsDir(config.PostsDir);
         var posts = DailyPostStore.List(postsDir);
+        var coverCount = posts.Count(p => DailyPostStore.TryFindCoverPath(postsDir, p.Date) is not null);
         var postsSummary = posts.Count == 0
             ? $"none yet ({postsDir})"
-            : $"{posts.Count} saved, latest {posts[0].Date:yyyy-MM-dd} ({postsDir})";
+            : $"{posts.Count} saved ({coverCount} {(coverCount == 1 ? "cover" : "covers")}), latest {posts[0].Date:yyyy-MM-dd} ({postsDir})";
         Console.WriteLine($"Posts:    {postsSummary}");
 
         if (!File.Exists(Paths.Database))
@@ -129,6 +130,9 @@ internal static class AgentControl
         var postError = db.GetMeta("post:last_error");
         if (!string.IsNullOrWhiteSpace(postError))
             Console.WriteLine($"Post err: ! {postError} (see agent.log)");
+        var coverError = db.GetMeta("post:cover_last_error");
+        if (!string.IsNullOrWhiteSpace(coverError))
+            Console.WriteLine($"Cover err:! {coverError} (see agent.log)");
         var count = Convert.ToInt64(db.Scalar("SELECT COUNT(*) FROM events;"));
         var first = db.Scalar("SELECT MIN(ts) FROM events;");
         var last = db.Scalar("SELECT MAX(ts) FROM events;");

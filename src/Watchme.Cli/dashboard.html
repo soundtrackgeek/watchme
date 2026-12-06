@@ -197,7 +197,16 @@ mark { background: color-mix(in srgb, var(--s4) 32%, transparent); color: inheri
 .error { color: var(--critical); padding: 12px; }
 .post-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .post-controls select { max-width: 280px; }
-.post-article { max-width: 74ch; }
+.post-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+.post-layout.has-cover { grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); }
+.post-cover { margin: 0; }
+.post-cover a { display: block; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 6px 20px rgba(0,0,0,0.14); transition: transform 0.15s ease; }
+.post-cover a:hover { transform: translateY(-2px); }
+.post-cover img { display: block; width: 100%; height: auto; aspect-ratio: 2 / 3; object-fit: cover; background: var(--page); }
+.post-cover figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); text-align: center; }
+.post-cover-loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; aspect-ratio: 2 / 3; border: 1px dashed var(--axis); border-radius: 10px; background: var(--page); color: var(--text-2); font-size: 13px; padding: 16px; text-align: center; }
+.post-article { max-width: 74ch; min-width: 0; }
+@media (max-width: 780px) { .post-layout.has-cover { grid-template-columns: minmax(0, 1fr); } .post-cover { max-width: 300px; } }
 .post-title { font-size: 22px; font-weight: 650; line-height: 1.25; margin: 0 0 4px; color: var(--text); letter-spacing: -0.01em; }
 .post-meta { font-size: 12px; color: var(--muted); margin: 0 0 16px; }
 .post-body { font-size: 15px; line-height: 1.65; color: var(--text); }
@@ -313,6 +322,7 @@ mark { background: color-mix(in srgb, var(--s4) 32%, transparent); color: inheri
       <div class="right post-controls">
         <select id="post-pick" aria-label="Saved posts" hidden></select>
         <button class="iconbtn" id="post-copy" type="button" hidden>Copy Markdown</button>
+        <button class="iconbtn" id="post-cover-gen" type="button" hidden>Create cover</button>
         <button class="iconbtn" id="post-gen" type="button">Write post</button>
       </div>
     </div>
@@ -490,7 +500,7 @@ const appName = (app) => app.replace(/\.exe$/i, "");
 const state = {
   from: null, to: null, data: null, dayData: null, heat: "focus", day: null, span: null,
   log: { rows: [], done: false, gen: 0 }, logApp: null, openApps: new Set(), busy: false, updated: 0,
-  ask: "", askGen: 0, post: null, postBusy: false, postGenSeq: 0, postsIndex: [],
+  ask: "", askGen: 0, post: null, postBusy: false, coverBusyDay: null, postGenSeq: 0, postsIndex: [],
 };
 
 function readHash() {
@@ -730,7 +740,7 @@ async function quietRefresh() {
     hideTip(); // the node under the pointer is about to be replaced
     await fetchRange();
     renderTimeline(await getJson(`/api/day?date=${state.day}`));
-    if (!state.postBusy) loadPost(state.day);
+    if (!state.postBusy && state.coverBusyDay !== state.day) loadPost(state.day);
     await loadNewLog();
     await loadStatus();
     $("#error").replaceChildren();
@@ -1601,11 +1611,14 @@ async function loadPost(date) {
 function renderPost(p) {
   const fullDate = dayLabel(p.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const btn = $("#post-gen");
+  const coverBtn = $("#post-cover-gen");
   const copyBtn = $("#post-copy");
   const body = $("#post-body");
+  const coverBusy = state.coverBusyDay === p.date;
   if (!p.exists) {
     $("#post-sub").textContent = `${fullDate} · not written yet`;
     copyBtn.hidden = true;
+    coverBtn.hidden = true;
     btn.textContent = state.postBusy ? "Writing post…" : "Write post";
     btn.disabled = state.postBusy || !p.hasActivity;
     const msg = p.hasActivity
@@ -1619,16 +1632,55 @@ function renderPost(p) {
   if (p.model) subParts.push(p.model);
   $("#post-sub").textContent = subParts.join(" · ");
   copyBtn.hidden = false;
+  coverBtn.hidden = false;
+  coverBtn.textContent = coverBusy ? "Creating cover…" : (p.hasCover ? "Regenerate cover" : "Create cover");
+  coverBtn.disabled = state.postBusy || coverBusy;
   btn.textContent = state.postBusy ? "Writing post…" : "Regenerate";
-  btn.disabled = state.postBusy;
+  btn.disabled = state.postBusy || coverBusy;
 
   const metaParts = [];
   if (p.generated) metaParts.push(`Generated ${new Date(p.generated).toLocaleString()}`);
   if (p.path) metaParts.push(p.path);
-  body.replaceChildren(el("article", { class: "post-article" },
+  const article = el("article", { class: "post-article" },
     el("h3", { class: "post-title", text: p.title }),
     metaParts.length ? el("div", { class: "post-meta", text: metaParts.join(" · ") }) : null,
-    renderMarkdown(p.body || "")));
+    renderMarkdown(p.body || ""));
+
+  let coverNode = null;
+  if (coverBusy) {
+    const issueMonth = parseDay(p.date).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+    coverNode = el("figure", { class: "post-cover" },
+      el("div", { class: "post-cover-loading" },
+        el("strong", { text: "Creating magazine cover…" }),
+        el("span", { text: `1980s issue · ${issueMonth}` })));
+  } else if (p.hasCover && p.coverUrl) {
+    const issueMonth = parseDay(p.date).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+    coverNode = el("figure", { class: "post-cover" },
+      el("a", { href: p.coverUrl, target: "_blank", rel: "noopener noreferrer", title: "Open full-size magazine cover" },
+        el("img", { src: p.coverUrl, alt: `${p.title} — ${issueMonth} magazine cover`, loading: "lazy" })),
+      el("figcaption", { text: `${issueMonth} magazine cover · click to enlarge` }));
+  }
+
+  const layout = el("div", { class: coverNode ? "post-layout has-cover" : "post-layout" }, coverNode, article);
+  body.replaceChildren(layout);
+}
+
+async function generateCover(targetDay, regenerate) {
+  if (state.coverBusyDay) return;
+  state.coverBusyDay = targetDay;
+  $("#post-error").replaceChildren();
+  if (state.post && state.day === targetDay) renderPost(state.post);
+  try {
+    const res = await postJson(`/api/post/cover?date=${encodeURIComponent(targetDay)}${regenerate ? "&regenerate=1" : ""}`);
+    if (state.day === targetDay) state.post = res;
+    await loadPostsIndex();
+  } catch (err) {
+    if (state.day === targetDay)
+      $("#post-error").replaceChildren(el("div", { class: "error", text: `Could not create cover: ${err.message}` }));
+  } finally {
+    state.coverBusyDay = null;
+    if (state.post && state.day === targetDay) renderPost(state.post);
+  }
 }
 
 $("#post-pick").addEventListener("change", (e) => {
@@ -1639,15 +1691,18 @@ $("#post-pick").addEventListener("change", (e) => {
 });
 
 $("#post-gen").addEventListener("click", async () => {
-  if (state.postBusy || !state.day) return;
+  if (state.postBusy || state.coverBusyDay || !state.day) return;
   const targetDay = state.day;
   const regenerate = !!state.post?.exists;
   state.postBusy = true;
   $("#post-error").replaceChildren();
   $("#post-gen").disabled = true;
   $("#post-gen").textContent = "Writing post…";
+  $("#post-cover-gen").disabled = true;
+  let wrote = null;
   try {
     const res = await postJson(`/api/post?date=${encodeURIComponent(targetDay)}${regenerate ? "&regenerate=1" : ""}`);
+    wrote = res;
     if (state.day === targetDay) {
       state.post = res;
       renderPost(res);
@@ -1660,6 +1715,13 @@ $("#post-gen").addEventListener("click", async () => {
     if (state.post && state.day === targetDay) renderPost(state.post);
     else { $("#post-gen").disabled = false; $("#post-gen").textContent = state.post?.exists ? "Regenerate" : "Write post"; }
   }
+  if (wrote && wrote.coverEnabled && (regenerate || !wrote.hasCover))
+    await generateCover(targetDay, regenerate);
+});
+
+$("#post-cover-gen").addEventListener("click", async () => {
+  if (state.postBusy || state.coverBusyDay || !state.day || !state.post?.exists) return;
+  await generateCover(state.day, !!state.post.hasCover);
 });
 
 $("#post-copy").addEventListener("click", async () => {

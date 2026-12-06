@@ -307,7 +307,7 @@ watchme start
 
 ```text
 watchme report [DAY|RANGE]                    Summary of a day (default: today) or several days
-watchme post [DAY|list] [options]             Write or read a daily blog post as Markdown
+watchme post [DAY|cover|list] [options]       Write or read a daily blog post and its magazine cover
 watchme search WORDS... [options]             Find events in the whole history
 watchme ask "QUESTION"                        Ask in plain English: "Did I listen to a-ha this week?"
 watchme status                                Is the agent running, and is every source working?
@@ -526,10 +526,13 @@ Markdown blog post using your local `agy` CLI (`gemini-4-neon-medium` — **Gemi
 (Medium)** — by default; `claude` and `codex` are also supported via `postCli`):
 
 ```powershell
-watchme post                        # write (or show) today's post
-watchme post yesterday              # write (or show) yesterday's post
+watchme post                        # write (or show) today's post (and magazine cover)
+watchme post yesterday              # write (or show) yesterday's post (and magazine cover)
 watchme post 2026-12-03 --regenerate
-watchme post list                   # list all saved posts
+watchme post 2026-12-03 --no-cover  # skip magazine cover generation
+watchme post cover 2026-12-05       # generate (or show) just the magazine cover for a post
+watchme post cover 2026-12-05 -f    # regenerate the magazine cover
+watchme post list                   # list all saved posts (and whether they have a cover)
 watchme post --stdout               # print Markdown only
 watchme post --open                 # open the saved .md file in your default app
 ```
@@ -538,9 +541,16 @@ Each post is saved in `%LOCALAPPDATA%\Watchme\posts\YYYY-MM-DD.md` (override wit
 `config.json`) with YAML frontmatter (`title`, `date`, `model`, `generated`), an `# Title`
 heading, the date, and the post text.
 
-While `Watchme.Agent` runs (`postEnabled: true`), it checks in the background and writes
-yesterday's post automatically once it isn't on disk yet. The tray icon menu has **Open posts
-folder**, and `watchme status` shows how many posts are saved and any recent generation error.
+Watchme also automatically generates a 1980s-style magazine cover image for each post using your
+local `codex` CLI and its built-in ChatGPT image generation (`postCoverEnabled: true`), saved right
+next to the post as `%LOCALAPPDATA%\Watchme\posts\YYYY-MM-DD.png`. The issue date printed on the
+magazine cover is automatically derived from the post date (for example `2026-12-05` → **December
+2026**, `2027-01-01` → **January 2027**).
+
+While `Watchme.Agent` runs (`postEnabled: true` / `postCoverEnabled: true`), it checks in the
+background and writes yesterday's post and magazine cover automatically once they aren't on disk
+yet. The tray icon menu has **Open posts folder**, and `watchme status` shows how many posts and
+covers are saved along with any recent generation errors.
 
 ## Asking questions
 
@@ -639,9 +649,10 @@ For any range of days (today, yesterday, the last 7, 30 or 90 days, or dates you
 
 - **Totals:** focus time, songs, pages, agent prompts, commits, commands, ratings, albums added,
   downloads (Flipside and Forever), journal entries and words (Capsule).
-- **Daily post:** reads that day's saved Markdown post below the timeline, lets you switch
-  between saved posts, copy the Markdown, or click **Write post** / **Regenerate** right from
-  the browser.
+- **Daily post:** reads that day's saved Markdown post and its 1980s magazine cover below the
+  timeline, lets you switch between saved posts, copy the Markdown, click the cover to enlarge, or
+  click **Write post** / **Regenerate** and **Create cover** / **Regenerate cover** right from the
+  browser.
 - **Focus time per day**, stacked by app (the top 7, the rest as *Other*), with a table view.
 - **When:** an hour-of-day grid of focus minutes or app events.
 - **Day timeline:** one day's blocks of work by app, idle stretches, and the report's *Activity
@@ -736,6 +747,12 @@ WHERE id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH '"tiesto"');
 | `postEffort`          | `null`  | Optional reasoning effort passed when `postCli` and `postModel` take a separate `--effort` flag |
 | `postTimeoutSeconds`  | 300     | Timeout in seconds when waiting for `postCli` |
 | `postPrompt`          | `null`  | Custom instructions for daily posts; `null` uses the built-in blog post prompt |
+| `postCoverEnabled`    | `true`  | Automatically generate a 1980s magazine cover image for each daily blog post |
+| `postCoverCli`        | `codex` | Local CLI used to generate magazine covers (`codex` with built-in ChatGPT image generation) |
+| `postCoverModel`      | `null`  | Optional model override passed to `postCoverCli`; `null` uses the CLI's default model |
+| `postCoverEffort`     | `null`  | Optional reasoning effort override passed to `postCoverCli` |
+| `postCoverTimeoutSeconds` | 300 | Timeout in seconds when waiting for `postCoverCli` |
+| `postCoverPrompt`     | `null`  | Custom cover prompt template (`{date}` is replaced with `MMMM yyyy`, e.g. `December 2026`); `null` uses the built-in 1980s magazine cover prompt |
 
 Settings missing from an older `config.json` use their defaults.
 

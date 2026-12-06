@@ -4,6 +4,30 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.29.0] - 2026-12-06
+
+### Added
+
+- Automatic 1980s-style magazine cover generation for daily blog posts via your local `codex` CLI
+  and its built-in ChatGPT image generation (`image_generation`), saved alongside each post as
+  `%LOCALAPPDATA%\Watchme\posts\YYYY-MM-DD.png`.
+- Automatic issue date formatting from each post's date (`2026-12-05` → `December 2026`,
+  `2027-01-01` → `January 2027`), with `{date}` placeholder support in custom `postCoverPrompt`
+  templates.
+- CLI: `watchme post` automatically generates the magazine cover when writing or regenerating a
+  post (skip with `--no-cover`); `watchme post cover [DAY] [--regenerate|-f] [--model M] [--effort E] [--open]`
+  creates or opens just the cover; `watchme post list` and `watchme status` show cover counts and
+  any cover errors (`post:cover_last_error`).
+- Background agent (`DailyPostScheduler`): automatically generates yesterday's magazine cover once
+  yesterday's post exists on disk, with independent hourly failure backoff.
+- Dashboard: displays each post's magazine cover next to the article (click to enlarge), adds
+  **Create cover** / **Regenerate cover**, and automatically generates the cover after writing or
+  regenerating a post via `/api/post/cover`.
+- Config: `postCoverEnabled`, `postCoverCli`, `postCoverModel`, `postCoverEffort`,
+  `postCoverTimeoutSeconds`, and `postCoverPrompt`.
+- Native Windows `codex.exe` resolution in `DailyPostGenerator.ResolveExecutable` (and `.cmd`/`.bat`
+  handling) so background agent invocations do not depend on interactive shell `PATH`/Node shims.
+
 ## [0.28.0] - 2026-12-04
 
 ### Added
